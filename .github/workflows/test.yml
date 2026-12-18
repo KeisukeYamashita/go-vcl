@@ -3,30 +3,31 @@ name: Test
 on:
   push:
     branches:
-      - master
+      - main
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    # The job name is a required status check on main; keep it in sync with
+    # the branch protection rule when renaming.
     name: Test
     runs-on: ubuntu-latest
     steps:
+      - name: Check out code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up Go
-        uses: actions/setup-go@v2
+        uses: actions/setup-go@v7.1.0
         with:
-          go-version: 1.17.x
-        id: go
+          go-version-file: go.mod
 
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v1
+      - name: Vet
+        run: go vet ./...
 
-      - name: Download modules
-        run: go get -d -v ./...
-  
       - name: Test
-        run: go test -coverpkg=./... -coverprofile=coverage.txt -v ./...
-
-      - name: Send test coverage to Codecov
-        uses: codecov/codecov-action@v1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+        run: go test -race ./...
