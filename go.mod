@@ -1,3 +1,3 @@
 module github.com/KeisukeYamashita/go-vcl
 
-go 1.17
+go 1.26
