@@ -1,3 +1,4 @@
+// Package lexer scans VCL without interpreting the contents of comments or strings.
 package lexer
 
 import (
@@ -6,226 +7,174 @@ import (
 	"github.com/KeisukeYamashita/go-vcl/internal/token"
 )
 
-// Lexer is a struct for tokenization
 type Lexer struct {
-	input   string
-	pos     int
-	readPos int
-	char    byte
+	input                string
+	pos, line, lineStart int
 }
 
-// NewLexer returns the lexer with givin string input
-func NewLexer(input string) *Lexer {
-	l := &Lexer{
-		input: input,
-	}
-	l.init()
-	return l
-}
+func NewLexer(input string) *Lexer { return &Lexer{input: input, line: 1} }
 
-func (l *Lexer) init() {
-	l.readChar()
-}
+// Source returns the input between two token offsets.
+func (l *Lexer) Source(start, end int) string { return l.input[start:end] }
 
-// readChar retrieves the byte from readPos
-func (l *Lexer) readChar() {
-	if l.readPos >= len(l.input) {
-		l.char = 0
-	} else {
-		l.char = l.input[l.readPos]
-	}
-	l.pos = l.readPos
-	l.readPos++
-}
-
-// readIndentifier reads the indentifier
-func (l *Lexer) readIndentifier() string {
-	pos := l.pos
-	for isLetter(l.char) || isDigit(l.char) {
-		l.readChar()
-	}
-	return l.input[pos:l.pos]
-}
-
-func (l *Lexer) readNumber() string {
-	pos := l.pos
-	for isDigit(l.char) {
-		l.readChar()
-	}
-	return l.input[pos:l.pos]
-}
-
-func (l *Lexer) readString() string {
-	pos := l.pos + 1
-	for l.char != 0 && l.char != ';' {
-		l.readChar()
-		if l.char == '"' {
-			if l.peekChar() != '/' {
-				break
-			}
-		}
-	}
-
-	return l.input[pos:l.pos]
-}
-
-func (l *Lexer) readPercentage(number string) string {
-	l.readChar()
-	return number + "%"
-}
-
-func (l *Lexer) readCommentLine() string {
-	l.readChar()
-	pos := l.pos + 1 // Memo(KeisukeYamashita): Remove the first white space
-	for !isNewLine(l.char) {
-		l.readChar()
-		if l.char == 0 {
-			break
-		}
-	}
-
-	return l.input[pos:l.pos]
-}
-
-func (l *Lexer) peekChar() byte {
-	if l.readPos >= len(l.input) {
+func (l *Lexer) peek() byte {
+	if l.pos == len(l.input) {
 		return 0
 	}
-
-	return l.input[l.readPos]
+	return l.input[l.pos]
 }
 
-func (l *Lexer) curCharIs(b byte) bool {
-	return l.char == b
-}
-
-func (l *Lexer) peekCharIs(b byte) bool {
-	return l.peekChar() == b
-}
-
-func (l *Lexer) eatWhiteSpace() {
-	for l.char == ' ' || l.char == '\t' || l.char == '\n' || l.char == '\r' {
-		l.readChar()
+func (l *Lexer) advance() {
+	if l.input[l.pos] == '\n' {
+		l.line++
+		l.lineStart = l.pos + 1
 	}
+	l.pos++
 }
 
-// NextToken ...
+func letter(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_'
+}
+
+func digit(c byte) bool { return '0' <= c && c <= '9' }
+
 func (l *Lexer) NextToken() token.Token {
-	l.eatWhiteSpace()
-
-	tok := token.Token{}
-	switch l.char {
-	case '=':
-		if l.peekCharIs('=') {
-			char := l.char
-			l.readChar()
-			literal := string(char) + string(char)
-			tok = token.Token{Type: token.EQUAL, Literal: literal}
-		} else {
-			tok = token.NewToken(token.ASSIGN, l.char)
+	for l.pos < len(l.input) && strings.IndexByte(" \t\r\n", l.peek()) >= 0 {
+		l.advance()
+	}
+	t := token.Token{Offset: l.pos, Line: l.line, Column: l.pos - l.lineStart + 1}
+	if l.pos == len(l.input) {
+		t.Type = token.EOF
+		return t
+	}
+	c := l.peek()
+	l.advance()
+	switch {
+	case letter(c) || c == '.':
+		for letter(l.peek()) || digit(l.peek()) || l.peek() == '.' || l.peek() == '-' {
+			l.advance()
 		}
-	case ':':
-		tok = token.NewToken(token.COLON, l.char)
-	case '~':
-		tok = token.NewToken(token.MATCH, l.char)
-	case ',':
-		tok = token.NewToken(token.COMMA, l.char)
-	case ';':
-		tok = token.NewToken(token.SEMICOLON, l.char)
-	case '#':
-		literal := l.readCommentLine()
-		tok = token.Token{Type: token.HASH, Literal: literal}
-	case '/':
-		if l.peekCharIs('/') {
-			l.readChar()
-			literal := l.readCommentLine()
-			tok = token.Token{Type: token.COMMENTLINE, Literal: literal}
-		} else if l.peekCharIs('*') {
-			char := l.char
-			l.readChar()
-			literal := string(char) + string(l.char)
-			tok = token.Token{Type: token.LMULTICOMMENTLINE, Literal: literal}
+		t.Literal = l.input[t.Offset:l.pos]
+		t.Type = token.LookupIdent(t.Literal)
+		return t
+	case digit(c):
+		t.Type = l.number()
+	case c == '"':
+		return l.quoted(t)
+	case c == '#' || c == '/' && l.peek() == '/':
+		t.Type = token.HASH
+		if c == '/' {
+			l.advance()
+			t.Type = token.COMMENTLINE
 		}
-	case '*':
-		if l.peekCharIs('/') {
-			char := l.char
-			l.readChar()
-			literal := string(char) + string(l.char)
-			tok = token.Token{Type: token.RMULTICOMMENTLINE, Literal: literal}
+		start := l.pos
+		for l.pos < len(l.input) && l.peek() != '\n' {
+			l.advance()
 		}
-	case '(':
-		tok = token.NewToken(token.LPAREN, l.char)
-	case ')':
-		tok = token.NewToken(token.RPAREN, l.char)
-	case '{':
-		tok = token.NewToken(token.LBRACE, l.char)
-	case '}':
-		tok = token.NewToken(token.RBRACE, l.char)
-	case '!':
-		tok = token.NewToken(token.BANG, l.char)
-	case '+':
-		tok = token.NewToken(token.PLUS, l.char)
-	case '"':
-		s := l.readString()
-		if strings.Contains(s, "/") {
-			tok.Type = token.CIDR
-			s = "\"" + s // CIDR format is "35.0.0.0"/24 which we have to wrap by ".
-		} else {
-			tok.Type = token.STRING
+		t.Literal = strings.TrimSpace(l.input[start:l.pos])
+		return t
+	case c == '/' && l.peek() == '*':
+		l.advance()
+		t.Type = token.COMMENTBLOCK
+		t = l.delimited(t, "*/", "block comment")
+		t.Literal = strings.TrimSpace(t.Literal)
+		return t
+	case strings.IndexByte("=<>!+-*/%~&|", c) >= 0:
+		if l.peek() == '=' || c == '!' && l.peek() == '~' || (c == '&' || c == '|') && l.peek() == c {
+			l.advance()
 		}
-		tok.Literal = s
-	case '|':
-		// it will be always ||
-		if l.peekChar() == '|' {
-			char := l.char
-			l.readChar()
-			literal := string(char) + string(char)
-			tok = token.Token{Type: token.OR, Literal: literal}
-		}
-	case '&':
-		// it will be always &&
-		if l.peekChar() == '&' {
-			char := l.char
-			l.readChar()
-			literal := string(char) + string(char)
-			tok = token.Token{Type: token.AND, Literal: literal}
-		}
-	case 0:
-		tok.Type = token.EOF
-		tok.Literal = ""
+		t.Type = token.Type(l.input[t.Offset:l.pos])
+	case strings.IndexByte("{}(),;:", c) >= 0:
+		t.Type = token.Type(l.input[t.Offset:l.pos])
 	default:
-		if isLetter(l.char) {
-			tok.Literal = l.readIndentifier()
-			tok.Type = token.LookupIndent(tok.Literal)
-			return tok // early return not to walk step
-		} else if isDigit(l.char) {
-			number := l.readNumber()
-			if l.curCharIs('%') {
-				tok.Type = token.PERCENTAGE
-				tok.Literal = l.readPercentage(number)
-				return tok
-			}
+		t.Type = token.ILLEGAL
+		t.Literal = "unexpected character " + string(c)
+		return t
+	}
+	t.Literal = l.input[t.Offset:l.pos]
+	return t
+}
 
-			tok.Literal = number
-			tok.Type = token.INT
-			return tok // early return not to walk step
-		} else {
-			tok = token.NewToken(token.ILLEGAL, l.char)
+func (l *Lexer) number() token.Type {
+	kind := token.INT
+	for digit(l.peek()) {
+		l.advance()
+	}
+	if l.peek() == '.' && l.pos+1 < len(l.input) && digit(l.input[l.pos+1]) {
+		kind = token.FLOAT
+		l.advance()
+		for digit(l.peek()) {
+			l.advance()
 		}
 	}
-
-	l.readChar()
-	return tok
+	if l.peek() == '%' {
+		l.advance()
+		return token.PERCENTAGE
+	}
+	start := l.pos
+	for letter(l.peek()) {
+		l.advance()
+	}
+	switch l.input[start:l.pos] {
+	case "":
+		return kind
+	case "ms", "s", "m", "h", "d", "w", "y":
+		return token.DURATION
+	default:
+		return token.ILLEGAL
+	}
 }
 
-func isLetter(char byte) bool {
-	return 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || char == '_' || char == '.'
+func (l *Lexer) quoted(t token.Token) token.Token {
+	start := l.pos
+	for l.pos < len(l.input) {
+		c := l.peek()
+		l.advance()
+		if c != '"' {
+			continue
+		}
+		t.Type, t.Literal = token.STRING, l.input[start:l.pos-1]
+		// A slash inside the quotes is just part of the string (e.g. a URL).
+		if l.peek() == '/' && l.pos+1 < len(l.input) && digit(l.input[l.pos+1]) {
+			l.advance()
+			for digit(l.peek()) {
+				l.advance()
+			}
+			t.Type, t.Literal = token.CIDR, l.input[t.Offset:l.pos]
+		}
+		return t
+	}
+	t.Type, t.Literal = token.ILLEGAL, "unterminated string"
+	return t
 }
 
-func isDigit(char byte) bool {
-	return '0' <= char && char <= '9'
+// LongString checks for {"..."} or {tag"..."tag} in a value position.
+// Only the parser can distinguish this from the start of a compact ACL body.
+func (l *Lexer) LongString(open token.Token) (token.Token, bool) {
+	i := l.pos
+	for i < len(l.input) && (letter(l.input[i]) || digit(l.input[i])) {
+		i++
+	}
+	if i == len(l.input) || l.input[i] != '"' {
+		return open, false
+	}
+	end := `"` + l.input[l.pos:i] + "}"
+	l.pos = i + 1
+	open.Type = token.STRING
+	return l.delimited(open, end, "long string"), true
 }
 
-func isNewLine(char byte) bool {
-	return char == '\n'
+func (l *Lexer) delimited(t token.Token, end, name string) token.Token {
+	start := l.pos
+	n := strings.Index(l.input[start:], end)
+	if n < 0 {
+		l.pos = len(l.input)
+		t.Type, t.Literal = token.ILLEGAL, "unterminated "+name
+		return t
+	}
+	t.Literal = l.input[start : start+n]
+	for l.pos < start+n+len(end) {
+		l.advance()
+	}
+	return t
 }

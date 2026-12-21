@@ -9,7 +9,7 @@ type File struct {
 type Body any
 
 // Attributes are like field of objects
-type Attributes map[string]*Attribute
+type Attributes map[string]any
 
 // Blocks are block types containing other block
 type Blocks []*Block
@@ -20,23 +20,18 @@ type Flats []any
 // Comments are comment lines
 type Comments []string
 
-// Block ais a structure which contains block header, labels and body
+// Block holds a declaration or anonymous object and its original body text.
 type Block struct {
 	Type   string
 	Labels []string
-	Body   Body
+	Body   *BodyContent
+	Source string
 }
 
 // BodySchema represents the desired structure of a body.
 type BodySchema struct {
 	Attributes []AttributeSchema
 	Blocks     []BlockHeaderSchema
-}
-
-// Attribute are field of the object
-type Attribute struct {
-	Name  string
-	Value any
 }
 
 // BodyContent is a content from body
@@ -65,12 +60,7 @@ type BlockHeaderSchema struct {
 func (bs Blocks) ByType() map[string]Blocks {
 	ret := make(map[string]Blocks)
 	for _, b := range bs {
-		ty := b.Type
-		if ret[ty] == nil {
-			ret[ty] = make(Blocks, 0, 1)
-		}
-
-		ret[ty] = append(ret[ty], b)
+		ret[b.Type] = append(ret[b.Type], b)
 	}
 
 	return ret

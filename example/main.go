@@ -8,28 +8,44 @@ import (
 	"github.com/KeisukeYamashita/go-vcl/vcl"
 )
 
-// Root represents the top level object which is a file
-type Root struct {
-	ACls []*ACL `vcl:"acl,block"`
+type Config struct {
+	ACLs     []ACL     `vcl:"acl,block"`
+	Backends []Backend `vcl:"backend,block"`
 }
 
-// ACL are acl blocks
 type ACL struct {
-	Type      string   `vcl:"type,label"`
-	Endpoints []string `vcl:",flat"`
+	Name    string   `vcl:",label"`
+	Entries []string `vcl:",flat"`
+}
+
+type Backend struct {
+	Name  string `vcl:",label"`
+	Host  string `vcl:".host"`
+	Probe *Probe `vcl:".probe,block"`
+}
+
+type Probe struct {
+	URL      string `vcl:".url"`
+	Interval string `vcl:".interval"`
 }
 
 func main() {
-	dat, err := os.ReadFile("./example/vcl.vcl")
+	data, err := os.ReadFile("example/vcl.vcl")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	r := &Root{}
-	if errs := vcl.Decode(dat, r); len(errs) > 0 {
+	var cfg Config
+	if errs := vcl.Decode(data, &cfg); len(errs) > 0 {
 		log.Fatal(errs)
 	}
-
-	fmt.Println(r.ACls)
-	fmt.Println(r.ACls[0].Endpoints)
+	for _, acl := range cfg.ACLs {
+		fmt.Println(acl.Name, acl.Entries)
+	}
+	for _, b := range cfg.Backends {
+		fmt.Println(b.Name, b.Host)
+		if b.Probe != nil {
+			fmt.Println(b.Probe.URL, b.Probe.Interval)
+		}
+	}
 }

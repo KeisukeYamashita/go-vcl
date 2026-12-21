@@ -1,114 +1,80 @@
+// Package traversal extracts static configuration from a parsed VCL program.
 package traversal
 
 import (
 	"github.com/KeisukeYamashita/go-vcl/internal/ast"
 	"github.com/KeisukeYamashita/go-vcl/internal/schema"
+	"github.com/KeisukeYamashita/go-vcl/internal/token"
 )
 
-// Content retrives from ast.Program
 func Content(prog *ast.Program) *schema.BodyContent {
-	b := convertBody(prog.Statements)
+	return convertBody(prog.Statements)
+}
+
+func block(name string, expr *ast.BlockExpression) *schema.Block {
+	b := &schema.Block{Type: name, Labels: expr.Labels}
+	b.Body = convertBody(expr.Blocks.Statements)
+	b.Source = expr.Blocks.Source
 	return b
 }
 
-// BodyContent retrives body content from body
-func BodyContent(body schema.Body) *schema.BodyContent {
-	return body.(*schema.BodyContent)
-}
-
-// Contents will ast.Program to schema
 func convertBody(stmts []ast.Statement) *schema.BodyContent {
-	attrs := make(map[string]*schema.Attribute)
-	var blocks schema.Blocks
-	flats := []any{}
-	comments := []string{}
-
+	body := &schema.BodyContent{Attributes: make(schema.Attributes)}
 	for _, stmt := range stmts {
-		switch v := stmt.(type) {
+		switch s := stmt.(type) {
 		case *ast.AssignStatement:
-			var isBlock bool
-			var value any
-			switch lit := v.Value.(type) {
-			case *ast.StringLiteral:
-				value = lit.Value
-			case *ast.CIDRLiteral:
-				value = lit.Value
-			case *ast.PercentageLiteral:
-				value = lit.Value
-			case *ast.BooleanLiteral:
-				value = lit.Value
-			case *ast.IntegerLiteral:
-				value = lit.Value
-			case *ast.BlockExpression:
-				isBlock = true
-				body := convertBody(lit.Blocks.Statements)
-				block := &schema.Block{
-					Body: body,
-				}
-				block.Type = v.TokenLiteral()
-				blocks = append(blocks, block)
-			case *ast.Identifier:
-				value = lit.Value
-			default:
-				panic("cannot pass invalid argument which is no a literal")
-			}
-
-			if !isBlock {
-				attrs[v.Name.Value] = &schema.Attribute{
-					Name:  v.Name.Value,
-					Value: value,
-				}
+			if obj, ok := s.Value.(*ast.BlockExpression); ok {
+				body.Blocks = append(body.Blocks, block(s.Name.Value, obj))
+			} else {
+				body.Attributes[s.Name.Value] = literal(s.Value)
 			}
 		case *ast.AssignFieldStatement:
-			var value any
-			switch lit := v.Value.(type) {
-			case *ast.StringLiteral:
-				value = lit.Value
-			}
-
-			attrs[v.Name.Value] = &schema.Attribute{
-				Name:  v.Name.Value,
-				Value: value,
-			}
+			body.Attributes[s.Name.Value] = literal(s.Value)
 		case *ast.ExpressionStatement:
-			switch expr := v.Expression.(type) {
-			case *ast.BlockExpression:
-				body := convertBody(expr.Blocks.Statements)
-				block := &schema.Block{
-					Body: body,
-				}
-
-				block.Type = expr.TokenLiteral()
-				if len(expr.Labels) > 0 {
-					block.Labels = expr.Labels
-				}
-
-				if block.Type == "{" {
-					// this is flatten block
-					flats = append(flats, block)
+			if expr, ok := s.Expression.(*ast.BlockExpression); ok {
+				b := block(expr.TokenLiteral(), expr)
+				if expr.Token.Type == token.LBRACE {
+					body.Flats = append(body.Flats, b)
 				} else {
-					blocks = append(blocks, block)
+					body.Blocks = append(body.Blocks, b)
 				}
-			case *ast.StringLiteral:
-				flats = append(flats, expr.Value)
-			case *ast.CIDRLiteral:
-				flats = append(flats, expr.Value)
-			case *ast.BooleanLiteral:
-				flats = append(flats, expr.Value)
-			case *ast.IntegerLiteral:
-				flats = append(flats, expr.Value)
+			} else if value := literal(s.Expression); value != nil {
+				body.Flats = append(body.Flats, value)
 			}
 		case *ast.CommentStatement:
-			comments = append(comments, v.TokenLiteral())
+			body.Comments = append(body.Comments, s.Value)
 		}
 	}
-
-	body := &schema.BodyContent{
-		Attributes: attrs,
-		Blocks:     blocks,
-		Flats:      flats,
-		Comments:   comments,
-	}
-
 	return body
+}
+
+// Expressions that require a runtime (such as an if) are available through
+// the original block source, not as configuration values.
+func literal(expr ast.Expression) any {
+	switch x := expr.(type) {
+	case *ast.StringLiteral:
+		return x.Value
+	case *ast.CIDRLiteral:
+		return x.Value
+	case *ast.PercentageLiteral:
+		return x.Value
+	case *ast.Identifier:
+		return x.Value
+	case *ast.BooleanLiteral:
+		return x.Value
+	case *ast.IntegerLiteral:
+		return x.Value
+	case *ast.FloatLiteral:
+		return x.Value
+	case *ast.PrefixExpression:
+		if x.Operator == "!" {
+			switch entry := x.Right.(type) {
+			case *ast.StringLiteral:
+				return `!"` + entry.Value + `"`
+			case *ast.CIDRLiteral:
+				return "!" + entry.Value
+			}
+		}
+	}
+	return nil
 }
