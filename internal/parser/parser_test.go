@@ -359,8 +359,8 @@ func TestIntegerLiteralExpression(t *testing.T) {
 		expected    int64
 		shouldError bool
 	}{
-		"with single integer":        {"5;", 5, false},
-		"with invalid float integer": {"5.0;", 5, true},
+		"with single integer":      {"5;", 5, false},
+		"with overflowing integer": {"9223372036854775808;", 0, true},
 	}
 
 	for n, tc := range testCases {
@@ -369,15 +369,14 @@ func TestIntegerLiteralExpression(t *testing.T) {
 			p := NewParser(l)
 			program := p.ParseProgram()
 
-			if len(program.Statements) != 1 {
-				if tc.shouldError {
-					return
-				}
-				t.Fatalf("program.Statements length is not expected, got:%d, want:%d", len(program.Statements), 1)
-			}
-
 			if tc.shouldError {
-				t.Fatalf("test should fail but successed")
+				if len(p.Errors()) == 0 {
+					t.Fatal("expected an integer overflow error")
+				}
+				return
+			}
+			if len(p.Errors()) != 0 || len(program.Statements) != 1 {
+				t.Fatalf("expected one integer, got %d statements, errors %v", len(program.Statements), p.Errors())
 			}
 
 			stmt, ok := program.Statements[0].(*ast.ExpressionStatement)
@@ -809,4 +808,32 @@ func testStringLiteral(t *testing.T, expr ast.Expression, value string) bool {
 	}
 
 	return true
+}
+
+func TestFloatLiteral(t *testing.T) {
+	p := NewParser(lexer.NewLexer("5.0;"))
+	prog := p.ParseProgram()
+	if len(p.Errors()) != 0 || len(prog.Statements) != 1 {
+		t.Fatalf("expected one float, got %#v, errors %v", prog, p.Errors())
+	}
+	expr := prog.Statements[0].(*ast.ExpressionStatement).Expression
+	if f, ok := expr.(*ast.FloatLiteral); !ok || f.Value != 5.0 {
+		t.Fatalf("expected float 5.0, got %#v", expr)
+	}
+}
+
+func TestConditionalChain(t *testing.T) {
+	p := NewParser(lexer.NewLexer(`if (a == b || c && d) { x } else if (e) { y } else { z }`))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 || len(prog.Statements) != 1 {
+		t.Fatalf("expected one conditional, got %d statements and %v", len(prog.Statements), p.Errors())
+	}
+	cond := prog.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.IfExpression)
+	if cond.ElseIf == nil || cond.ElseIf.Alternative == nil {
+		t.Fatal("missing else-if or else branch")
+	}
+	or := cond.Condition.(*ast.InfixExpression)
+	if or.Operator != "||" || or.Left.(*ast.InfixExpression).Operator != "==" || or.Right.(*ast.InfixExpression).Operator != "&&" {
+		t.Fatalf("incorrect precedence: %#v", or)
+	}
 }

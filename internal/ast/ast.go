@@ -5,6 +5,7 @@ import "github.com/KeisukeYamashita/go-vcl/internal/token"
 // Program represents a single program file
 type Program struct {
 	Statements []Statement
+	Source     string
 }
 
 // Node ...
@@ -54,6 +55,7 @@ type IfExpression struct {
 	Token       token.Token
 	Condition   Expression
 	Consequence *BlockStatement
+	ElseIf      *IfExpression
 	Alternative *BlockStatement
 }
 
@@ -76,6 +78,7 @@ func (exp *BlockExpression) TokenLiteral() string {
 
 // BlockStatement ...
 type BlockStatement struct {
+	Source     string      // original text between the braces
 	Token      token.Token // token.LBRACE
 	Statements []Statement
 }
@@ -216,3 +219,30 @@ func (i *PercentageLiteral) expressionNode() {}
 func (i *PercentageLiteral) TokenLiteral() string {
 	return i.Token.Literal
 }
+
+type FloatLiteral struct {
+	Token token.Token
+	Value float64
+}
+
+func (*FloatLiteral) expressionNode()        {}
+func (f *FloatLiteral) TokenLiteral() string { return f.Token.Literal }
+
+// FunctionCall is an expression such as table.lookup(routes, req.url).
+type FunctionCall struct {
+	Token token.Token
+	Args  []Expression
+}
+
+func (*FunctionCall) expressionNode()        {}
+func (c *FunctionCall) TokenLiteral() string { return c.Token.Literal }
+
+// CommandStatement records a runtime command or a file directive. These
+// statements do not define configuration attributes.
+type CommandStatement struct {
+	Token token.Token
+	Args  []Expression
+}
+
+func (*CommandStatement) statementNode()         {}
+func (c *CommandStatement) TokenLiteral() string { return c.Token.Literal }

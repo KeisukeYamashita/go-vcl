@@ -1,89 +1,71 @@
+// Package token defines VCL tokens and their source positions.
 package token
 
-// Token defineds a single VCL token
 type Token struct {
-	Type    Type
-	Literal string
+	Type         Type
+	Literal      string
+	Offset       int // zero-based byte offset
+	Line, Column int // one-based
 }
 
-// Type is a set of lexical tokens of the VCL
 type Type string
 
 const (
-	ILLEGAL = "ILLEGAL"
-	EOF     = "EOF"
+	ILLEGAL Type = "ILLEGAL"
+	EOF     Type = "EOF"
 
-	IDENT      = "IDENT"
-	INT        = "INT"
-	PERCENTAGE = "PERCENTAGE"
-	STRING     = "STRING"
-	CIDR       = "CIDR"
-	TRUE       = "TRUE"
-	FALSE      = "FALSE"
+	IDENT      Type = "IDENT"
+	INT        Type = "INT"
+	FLOAT      Type = "FLOAT"
+	DURATION   Type = "DURATION"
+	PERCENTAGE Type = "PERCENTAGE"
+	STRING     Type = "STRING"
+	CIDR       Type = "CIDR"
+	TRUE       Type = "TRUE"
+	FALSE      Type = "FALSE"
 
-	ASSIGN = "="
-	MATCH  = "~"
-	PLUS   = "+"
-	BANG   = "!"
-	EQUAL  = "=="
-	AND    = "&&"
-	OR     = "||"
+	ASSIGN    Type = "="
+	MATCH     Type = "~"
+	PLUS      Type = "+"
+	BANG      Type = "!"
+	EQUAL     Type = "=="
+	AND       Type = "&&"
+	OR        Type = "||"
+	COMMA     Type = ","
+	SEMICOLON Type = ";"
+	COLON     Type = ":"
+	LPAREN    Type = "("
+	RPAREN    Type = ")"
+	LBRACE    Type = "{"
+	RBRACE    Type = "}"
 
-	COMMA     = ","
-	SEMICOLON = ";"
-	COLON     = ":"
-	PERCENT   = "%"
-	HASH      = "#"
+	HASH         Type = "#"
+	COMMENTLINE  Type = "//"
+	COMMENTBLOCK Type = "/*"
 
-	COMMENTLINE       = "//"
-	LMULTICOMMENTLINE = "/*"
-	RMULTICOMMENTLINE = "*/"
-	LPAREN            = "("
-	RPAREN            = ")"
-	LBRACE            = "{"
-	RBRACE            = "}"
-
-	IF   = "IF"
-	ELSE = "ELSE"
-
-	RETURN     = "RETURN"
-	IMPORT     = "IMPORT"
-	TABLE      = "TABLE"
-	ACL        = "ACL"
-	BACKEND    = "BACKEND"
-	SUBROUTINE = "SUBROUTINE"
-	CALL       = "CALL"
-	DIRECTOR   = "DIRECTOR"
+	IF         Type = "IF"
+	ELSE       Type = "ELSE"
+	RETURN     Type = "RETURN"
+	IMPORT     Type = "IMPORT"
+	TABLE      Type = "TABLE"
+	ACL        Type = "ACL"
+	BACKEND    Type = "BACKEND"
+	PROBE      Type = "PROBE"
+	SUBROUTINE Type = "SUBROUTINE"
+	CALL       Type = "CALL"
+	DIRECTOR   Type = "DIRECTOR"
 )
 
-// NewToken returns a token from token type and current char input
-func NewToken(tokenType Type, char byte) Token {
-	return Token{
-		Type:    tokenType,
-		Literal: string(char),
-	}
-}
-
 var keywords = map[string]Type{
-	"sub":      SUBROUTINE,
-	"call":     CALL,
-	"true":     TRUE,
-	"false":    FALSE,
-	"if":       IF,
-	"else":     ELSE,
-	"return":   RETURN,
-	"table":    TABLE,
-	"import":   IMPORT,
-	"acl":      ACL,
-	"backend":  BACKEND,
-	"director": DIRECTOR,
+	"sub": SUBROUTINE, "call": CALL, "true": TRUE, "false": FALSE,
+	"if": IF, "else": ELSE, "return": RETURN, "table": TABLE,
+	"acl": ACL, "backend": BACKEND, "probe": PROBE,
+	"import": IMPORT, "director": DIRECTOR,
 }
 
-// LookupIndent returns keywork if hit from the identifier.
-func LookupIndent(indent string) Type {
-	if tokenType, ok := keywords[indent]; ok {
-		return tokenType
+func LookupIdent(s string) Type {
+	if t, ok := keywords[s]; ok {
+		return t
 	}
-
 	return IDENT
 }

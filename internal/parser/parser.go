@@ -1,527 +1,295 @@
+// Package parser parses VCL declarations and the expressions inside them.
 package parser
 
 import (
 	"fmt"
-	"strconv"
 
 	"github.com/KeisukeYamashita/go-vcl/internal/ast"
 	"github.com/KeisukeYamashita/go-vcl/internal/lexer"
 	"github.com/KeisukeYamashita/go-vcl/internal/token"
 )
 
-var precedences = map[token.Type]int{
-	token.EQUAL: EQUALS,
-	token.MATCH: EQUALS,
-	token.PLUS:  SUM,
-	token.AND:   EQUALS,
-	token.OR:    EQUALS,
-}
+// Limit recursive descent for deeply nested blocks, calls, and unary operators.
+const maxDepth = 256
 
-const (
-	_ int = iota
-	LOWEST
-	EQUALS
-	LESSGREATER
-	SUM
-	PRODUCT
-	PREFIX
-	CALL
-)
-
-type (
-	prefixParseFn func() ast.Expression
-	infixParseFn  func(ast.Expression) ast.Expression
-)
-
-// Parser is a struct that contains a lexer and parse spec
 type Parser struct {
-	l         *lexer.Lexer
-	curToken  token.Token
-	peekToken token.Token
-
-	errors        []error
-	prefixParseFn map[token.Type]prefixParseFn
-	infixParseFn  map[token.Type]infixParseFn
+	l        *lexer.Lexer
+	cur      token.Token
+	comments []ast.Statement
+	errors   []error
+	depth    int
 }
 
-// NewParser returns a parser by lexer
 func NewParser(l *lexer.Lexer) *Parser {
-	p := &Parser{
-		l:      l,
-		errors: []error{},
-	}
-	p.init()
+	p := &Parser{l: l}
+	p.take()
 	return p
 }
 
-func (p *Parser) init() {
-	p.nextToken()
-	p.nextToken()
+func (p *Parser) Errors() []error { return p.errors }
 
-	p.prefixParseFn = make(map[token.Type]prefixParseFn)
-	p.registerPrefix(token.IDENT, p.parseIdentifier)
-	p.registerPrefix(token.INT, p.parseIntegerLiteral)
-	p.registerPrefix(token.PERCENTAGE, p.parsePercentageLiteral)
-	p.registerPrefix(token.STRING, p.parseStringLiteral)
-	p.registerPrefix(token.CIDR, p.parseCIDRLiteral)
-	p.registerPrefix(token.TRUE, p.parseBoolean)
-	p.registerPrefix(token.FALSE, p.parseBoolean)
-	p.registerPrefix(token.BANG, p.parsePrefixExpression)
-	p.registerPrefix(token.LPAREN, p.parseGroupedExpression)
-	p.registerPrefix(token.IF, p.parseIfExpression)
-	p.registerPrefix(token.SUBROUTINE, p.parseBlockExpression)
-	p.registerPrefix(token.ACL, p.parseBlockExpression)
-	p.registerPrefix(token.BACKEND, p.parseBlockExpression)
-	p.registerPrefix(token.DIRECTOR, p.parseBlockExpression)
-	p.registerPrefix(token.LBRACE, p.parseObjectExpression)
-	p.registerPrefix(token.TABLE, p.parseBlockExpression)
-
-	p.infixParseFn = make(map[token.Type]infixParseFn)
-	p.registerInfix(token.MATCH, p.parseInfixExpression)
-	p.registerInfix(token.PLUS, p.parseInfixExpression)
+// Stop at the first syntax error. Parsing a partial declaration as a new
+// statement could turn its contents into attributes of the enclosing block.
+func (p *Parser) fail(t token.Token, format string, args ...any) {
+	if len(p.errors) == 0 {
+		p.errors = append(p.errors, fmt.Errorf("vcl:%d:%d: %s", t.Line, t.Column, fmt.Sprintf(format, args...)))
+	}
+	p.cur.Type = token.EOF
 }
 
-func (p *Parser) parseIdentifier() ast.Expression {
-	return &ast.Identifier{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-}
-
-func (p *Parser) parseIntegerLiteral() ast.Expression {
-	lit := &ast.IntegerLiteral{
-		Token: p.curToken,
-	}
-
-	value, err := strconv.ParseInt(p.curToken.Literal, 0, 64)
-	if err != nil {
-		p.errors = append(p.errors, err)
-		return nil
-	}
-
-	lit.Value = value
-	return lit
-}
-
-func (p *Parser) parseStringLiteral() ast.Expression {
-	lit := &ast.StringLiteral{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	return lit
-}
-
-func (p *Parser) parsePercentageLiteral() ast.Expression {
-	lit := &ast.PercentageLiteral{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	return lit
-}
-
-func (p *Parser) parseCIDRLiteral() ast.Expression {
-	lit := &ast.CIDRLiteral{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	return lit
-}
-
-func (p *Parser) parseBoolean() ast.Expression {
-	return &ast.BooleanLiteral{
-		Token: p.curToken,
-		Value: p.curTokenIs(token.TRUE),
-	}
-}
-
-func (p *Parser) parseGroupedExpression() ast.Expression {
-	p.nextToken()
-	expr := p.parseExpression(LOWEST)
-
-	if !p.expectPeek(token.RPAREN) {
-		return nil
-	}
-	return expr
-}
-
-func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
-	expr := &ast.InfixExpression{
-		Token:    p.curToken,
-		Operator: p.curToken.Literal,
-		Left:     left,
-	}
-
-	precedence := p.curPrecedence()
-	p.nextToken()
-	expr.Right = p.parseExpression(precedence)
-	return expr
-}
-
-func (p *Parser) parsePrefixExpression() ast.Expression {
-	expr := &ast.PrefixExpression{
-		Token:    p.curToken,
-		Operator: p.curToken.Literal,
-	}
-
-	p.nextToken()
-	expr.Right = p.parseExpression(PREFIX)
-	return expr
-}
-
-func (p *Parser) parseIfExpression() ast.Expression {
-	expr := &ast.IfExpression{
-		Token: p.curToken,
-	}
-
-	if !p.expectPeek(token.LPAREN) {
-		return nil
-	}
-
-	p.nextToken()
-	expr.Condition = p.parseExpression(LOWEST)
-
-	if !p.expectPeek(token.RPAREN) {
-		return nil
-	}
-
-	if !p.expectPeek(token.LBRACE) {
-		return nil
-	}
-
-	expr.Consequence = p.parseBlockStatement()
-
-	if p.peekTokenIs(token.ELSE) {
-		p.nextToken()
-
-		if !p.expectPeek(token.LBRACE) {
-			return nil
-		}
-
-		expr.Alternative = p.parseBlockStatement()
-	}
-
-	return expr
-}
-
-func (p *Parser) parseBlockExpression() ast.Expression {
-	expr := &ast.BlockExpression{
-		Token: p.curToken,
-	}
-
-	labels := []string{}
-	for !p.peekTokenIs(token.LBRACE) && !p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-		labels = append(labels, p.curToken.Literal)
-	}
-
-	expr.Labels = labels
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		return expr
-	}
-
-	if !p.peekTokenIs(token.LBRACE) {
-		return nil
-	}
-
-	p.nextToken()
-
-	expr.Blocks = p.parseBlockStatement()
-	return expr
-}
-
-func (p *Parser) parseBlockStatement() *ast.BlockStatement {
-	block := &ast.BlockStatement{
-		Token: p.curToken,
-	}
-	block.Statements = []ast.Statement{}
-
-	p.nextToken()
-	for !p.curTokenIs(token.RBRACE) && !p.curTokenIs(token.EOF) {
-		stmt := p.parseStatement()
-		if stmt != nil {
-			block.Statements = append(block.Statements, stmt)
-		}
-		p.nextToken()
-	}
-
-	return block
-}
-
-func (p *Parser) parseObjectExpression() ast.Expression {
-	expr := &ast.BlockExpression{
-		Token: p.curToken,
-	}
-
-	expr.Labels = []string{}
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		return expr
-	}
-
-	expr.Blocks = p.parseBlockStatement()
-	return expr
-}
-
-func (p *Parser) registerPrefix(tokenType token.Type, fn prefixParseFn) {
-	p.prefixParseFn[tokenType] = fn
-}
-
-func (p *Parser) registerInfix(tokenType token.Type, fn infixParseFn) {
-	p.infixParseFn[tokenType] = fn
-}
-
-// Errors return the parse errors
-func (p *Parser) Errors() []error {
-	return p.errors
-}
-
-func (p *Parser) nextToken() {
-	p.curToken = p.peekToken
-	p.peekToken = p.l.NextToken()
-}
-
-// ParseProgram parses the program from the lexers input
-func (p *Parser) ParseProgram() *ast.Program {
-	program := new(ast.Program)
-	program.Statements = []ast.Statement{}
-
-	for p.curToken.Type != token.EOF {
-		stmt := p.parseStatement()
-		if stmt != nil {
-			program.Statements = append(program.Statements, stmt)
-		}
-		p.nextToken()
-	}
-	return program
-}
-
-func (p *Parser) parseStatement() ast.Statement {
-	switch p.curToken.Type {
-	case token.IDENT:
-		switch p.peekToken.Type {
-		case token.ASSIGN:
-			return p.parseAssignStatement()
+// take consumes one non-comment token. Comments may also appear inside
+// statements, so collect them for the enclosing body as we scan.
+func (p *Parser) take() token.Token {
+	prev := p.cur
+	for len(p.errors) == 0 {
+		p.cur = p.l.NextToken()
+		switch p.cur.Type {
+		case token.HASH, token.COMMENTLINE, token.COMMENTBLOCK:
+			p.comments = append(p.comments, &ast.CommentStatement{Token: p.cur, Value: p.cur.Literal})
+		case token.ILLEGAL:
+			p.fail(p.cur, "%s", p.cur.Literal)
 		default:
-			return p.parseExpressionStatement()
+			return prev
 		}
-	case token.LMULTICOMMENTLINE:
-		return p.parseMultiCommentStatement()
-	case token.HASH:
-		return p.parseCommentStatement()
-	case token.COMMENTLINE:
-		return p.parseCommentStatement()
-	case token.RETURN:
-		return p.parseReturnStatement()
-	case token.CALL:
-		return p.parseCallStatement()
-	case token.STRING:
-		switch p.peekToken.Type {
-		case token.COLON:
-			return p.parseAssignFieldStatement()
+	}
+	return prev
+}
+
+func (p *Parser) accept(kind token.Type) bool {
+	if p.cur.Type != kind {
+		return false
+	}
+	p.take()
+	return true
+}
+
+func (p *Parser) expect(kind token.Type) {
+	if !p.accept(kind) {
+		p.fail(p.cur, "expected %s, got %s", kind, p.cur.Type)
+	}
+}
+
+func (p *Parser) ParseProgram() *ast.Program {
+	stmts := p.statements(token.EOF, "")
+	return &ast.Program{Statements: stmts, Source: p.l.Source(0, p.cur.Offset)}
+}
+
+func (p *Parser) statements(end, scope token.Type) []ast.Statement {
+	var stmts []ast.Statement
+	for {
+		stmts = append(stmts, p.comments...)
+		p.comments = nil
+		if p.cur.Type == end || p.cur.Type == token.EOF {
+			return stmts
 		}
-		fallthrough
-	default:
-		return p.parseExpressionStatement()
+		stmt := p.statement(scope)
+		if stmt != nil && len(p.errors) == 0 {
+			stmts = append(stmts, stmt)
+		}
 	}
 }
 
-func (p *Parser) parseAssignStatement() ast.Statement {
-	stmt := &ast.AssignStatement{
-		Token: p.curToken,
-	}
-
-	stmt.Name = &ast.Identifier{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	if !p.expectPeek(token.ASSIGN) {
-		p.peekError(token.ASSIGN)
+func (p *Parser) block(scope token.Type) *ast.BlockStatement {
+	open := p.cur
+	if p.depth >= maxDepth {
+		p.fail(open, "nesting limit exceeded")
 		return nil
 	}
-
-	p.nextToken()
-	stmt.Value = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-	}
-
-	return stmt
-}
-
-func (p *Parser) parseAssignFieldStatement() ast.Statement {
-	stmt := &ast.AssignFieldStatement{
-		Token: p.curToken,
-	}
-
-	stmt.Name = &ast.Identifier{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	if !p.expectPeek(token.COLON) {
-		p.peekError(token.COLON)
+	if open.Type != token.LBRACE {
+		p.fail(open, "expected {, got %s", open.Type)
 		return nil
 	}
-
-	p.nextToken()
-	stmt.Value = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.COMMA) {
-		p.nextToken()
-	}
-
-	return stmt
-}
-
-func (p *Parser) parseReturnStatement() ast.Statement {
-	stmt := &ast.ReturnStatement{
-		Token: p.curToken,
-	}
-
-	if !p.expectPeek(token.LPAREN) {
-		p.peekError(token.ASSIGN)
+	// Comments before the opening brace belong to the outer body.
+	outer := p.comments
+	p.comments = nil
+	p.take()
+	p.depth++
+	stmts := p.statements(token.RBRACE, scope)
+	p.depth--
+	if p.cur.Type != token.RBRACE {
+		p.fail(open, "unterminated block, expected }")
 		return nil
 	}
+	close := p.take()
+	p.comments = append(outer, p.comments...)
+	return &ast.BlockStatement{Token: open, Statements: stmts, Source: p.l.Source(open.Offset+1, close.Offset)}
+}
 
-	p.nextToken()
-
-	stmt.ReturnValue = p.parseExpression(LOWEST)
-
-	if !p.expectPeek(token.RPAREN) {
-		p.peekError(token.ASSIGN)
+func (p *Parser) declaration() ast.Statement {
+	name := p.take()
+	expr := &ast.BlockExpression{Token: name}
+	if p.cur.Type != token.IDENT && p.cur.Type != token.STRING {
+		p.fail(p.cur, "expected a name after %s", name.Literal)
 		return nil
 	}
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
+	expr.Labels = []string{p.take().Literal}
+	if name.Type == token.SUBROUTINE && p.accept(token.LPAREN) {
+		// Parameters are local to the subroutine, not declaration labels.
+		if p.cur.Type != token.RPAREN {
+			for {
+				p.expect(token.IDENT) // type
+				p.expect(token.IDENT) // parameter name
+				if !p.accept(token.COMMA) {
+					break
+				}
+			}
+		}
+		p.expect(token.RPAREN)
 	}
-
-	return stmt
-}
-
-func (p *Parser) parseCommentStatement() ast.Statement {
-	stmt := &ast.CommentStatement{
-		Token: p.curToken,
-		Value: p.curToken.Literal,
-	}
-
-	return stmt
-}
-
-func (p *Parser) parseMultiCommentStatement() ast.Statement {
-	stmt := &ast.CommentStatement{
-		Token: p.curToken,
-	}
-
-	var value string
-	p.nextToken()
-	for !p.curTokenIs(token.RMULTICOMMENTLINE) {
-		if p.curTokenIs(token.EOF) {
+	for p.cur.Type == token.IDENT || p.cur.Type == token.STRING {
+		if len(expr.Labels) == maxDepth {
+			p.fail(p.cur, "too many block labels")
 			return nil
 		}
-
-		if value == "" {
-			value += p.curToken.Literal
-		} else {
-			value += " " + p.curToken.Literal
-		}
-
-		p.nextToken()
+		expr.Labels = append(expr.Labels, p.take().Literal)
 	}
-
-	stmt.Value = value
-	return stmt
+	if name.Type == token.BACKEND && len(expr.Labels) == 2 && expr.Labels[1] == "none" && p.accept(token.SEMICOLON) {
+		expr.Blocks = &ast.BlockStatement{}
+	} else {
+		expr.Blocks = p.block(name.Type)
+		p.accept(token.SEMICOLON)
+	}
+	return &ast.ExpressionStatement{Token: name, Expression: expr}
 }
 
-func (p *Parser) parseCallStatement() ast.Statement {
-	stmt := &ast.CallStatement{
-		Token: p.curToken,
-	}
-
-	p.nextToken()
-
-	stmt.CallValue = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-	}
-
-	return stmt
-}
-
-func (p *Parser) parseExpressionStatement() ast.Statement {
-	stmt := &ast.ExpressionStatement{
-		Token: p.curToken,
-	}
-	stmt.Expression = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-	}
-
-	return stmt
-}
-
-func (p *Parser) parseExpression(precedentce int) ast.Expression {
-	prefix := p.prefixParseFn[p.curToken.Type]
-	if prefix == nil {
+func (p *Parser) statement(scope token.Type) ast.Statement {
+	start := p.cur
+	if scope == token.TABLE && start.Type != token.STRING && start.Type != token.LBRACE {
+		p.fail(start, "expected a quoted table key")
 		return nil
 	}
-
-	leftExp := prefix()
-
-	for !p.peekTokenIs(token.SEMICOLON) && precedentce < p.peekPrecedence() {
-		infix := p.infixParseFn[p.peekToken.Type]
-		if infix == nil {
-			return leftExp
+	switch start.Type {
+	case token.ACL, token.BACKEND, token.DIRECTOR, token.PROBE, token.SUBROUTINE, token.TABLE:
+		return p.declaration()
+	case token.LBRACE:
+		if scope != token.TABLE {
+			return &ast.ExpressionStatement{Token: start, Expression: &ast.BlockExpression{Token: start, Blocks: p.block(scope)}}
 		}
-		p.nextToken()
-		leftExp = infix(leftExp)
-	}
-	return leftExp
-}
-
-func (p *Parser) peekError(t token.Type) {
-	err := fmt.Errorf("expected to be token to be %s, got %s instead", t, p.peekToken.Type)
-	p.errors = append(p.errors, err)
-}
-
-func (p *Parser) expectPeek(t token.Type) bool {
-	if p.peekTokenIs(t) {
-		p.nextToken()
-		return true
-	}
-
-	p.peekError(t)
-	return false
-}
-
-func (p *Parser) curTokenIs(t token.Type) bool {
-	return p.curToken.Type == t
-}
-
-func (p *Parser) peekTokenIs(t token.Type) bool {
-	return p.peekToken.Type == t
-}
-
-func (p *Parser) peekPrecedence() int {
-	if p, ok := precedences[p.peekToken.Type]; ok {
-		return p
+	case token.IF:
+		return &ast.ExpressionStatement{Token: start, Expression: p.conditional()}
+	case token.CALL:
+		p.take()
+		if p.cur.Type != token.IDENT {
+			p.fail(p.cur, "expected subroutine name after call")
+			return nil
+		}
+		call := p.primary()
+		p.expect(token.SEMICOLON)
+		return &ast.CallStatement{Token: start, CallValue: call}
+	case token.RETURN:
+		p.take()
+		stmt := &ast.ReturnStatement{Token: start}
+		if p.cur.Type != token.SEMICOLON {
+			stmt.ReturnValue = p.expression(0)
+		}
+		p.expect(token.SEMICOLON)
+		return stmt
+	case token.IMPORT:
+		return p.command()
+	case token.IDENT:
+		switch start.Literal {
+		case "vcl", "include", "set", "unset", "remove", "log", "error", "synthetic", "synthetic.base64", "declare", "new", "ban", "hash_data", "restart":
+			return p.command()
+		}
 	}
 
-	return LOWEST
+	left := p.expression(0)
+	if scope == token.TABLE || p.cur.Type == token.COLON {
+		key, ok := left.(*ast.StringLiteral)
+		if !ok {
+			p.fail(start, "expected a quoted table key")
+			return nil
+		}
+		p.expect(token.COLON)
+		value := p.value("")
+		p.terminate(token.COMMA)
+		return &ast.AssignFieldStatement{Token: start, Name: &ast.Identifier{Token: key.Token, Value: key.Value}, Value: value}
+	}
+	if p.accept(token.ASSIGN) {
+		id, ok := left.(*ast.Identifier)
+		if !ok {
+			p.fail(start, "expected an attribute name before =")
+			return nil
+		}
+		return p.assignment(id)
+	}
+	if scope == token.BACKEND || scope == token.PROBE || scope == token.LBRACE {
+		p.fail(start, "expected an attribute assignment")
+	}
+	p.terminate(token.SEMICOLON)
+	return &ast.ExpressionStatement{Token: start, Expression: left}
 }
 
-func (p *Parser) curPrecedence() int {
-	if p, ok := precedences[p.curToken.Type]; ok {
-		return p
+func (p *Parser) assignment(id *ast.Identifier) ast.Statement {
+	stmt := &ast.AssignStatement{Token: id.Token, Name: id}
+	if p.cur.Type == token.LBRACE && !p.longString() {
+		stmt.Value = &ast.BlockExpression{Token: p.cur, Blocks: p.block(token.LBRACE)}
+		p.accept(token.SEMICOLON)
+	} else {
+		stmt.Value = p.value(id.Value)
+		p.terminate(token.SEMICOLON)
 	}
+	return stmt
+}
 
-	return LOWEST
+// Allow the final separator to be omitted, as in the original Decode API.
+func (p *Parser) terminate(sep token.Type) {
+	if p.cur.Type != token.RBRACE && p.cur.Type != token.EOF {
+		p.expect(sep)
+	}
+}
+
+func (p *Parser) identifier() *ast.Identifier {
+	t := p.cur
+	p.expect(token.IDENT)
+	return &ast.Identifier{Token: t, Value: t.Literal}
+}
+
+func (p *Parser) conditional() *ast.IfExpression {
+	first := &ast.IfExpression{}
+	for branch := first; ; branch = branch.ElseIf {
+		branch.Token = p.take()
+		p.expect(token.LPAREN)
+		branch.Condition = p.expression(0)
+		p.expect(token.RPAREN)
+		branch.Consequence = p.block(token.SUBROUTINE)
+		if p.accept(token.ELSE) {
+			if p.cur.Type != token.IF {
+				branch.Alternative = p.block(token.SUBROUTINE)
+				return first
+			}
+		} else if p.cur.Type != token.IDENT || (p.cur.Literal != "elseif" && p.cur.Literal != "elsif") {
+			return first
+		}
+		branch.ElseIf = &ast.IfExpression{}
+	}
+}
+
+// Runtime statements are parsed for structure but never executed. In
+// particular, "set" must not overwrite a static configuration attribute.
+func (p *Parser) command() ast.Statement {
+	t := p.take()
+	cmd := &ast.CommandStatement{Token: t}
+	minArgs := 1
+	switch t.Literal {
+	case "restart":
+		minArgs = 0
+	case "set", "new":
+		minArgs = 2
+		cmd.Args = append(cmd.Args, p.identifier())
+		switch p.cur.Type {
+		case "=", "+=", "-=", "*=", "/=", "%=":
+			p.take()
+		default:
+			p.fail(p.cur, "expected assignment after %s", t.Literal)
+		}
+	}
+	for p.cur.Type != token.SEMICOLON && p.cur.Type != token.EOF && p.cur.Type != token.RBRACE {
+		cmd.Args = append(cmd.Args, p.expression(0))
+	}
+	if len(cmd.Args) < minArgs {
+		p.fail(p.cur, "missing argument for %s", t.Literal)
+	}
+	p.expect(token.SEMICOLON)
+	return cmd
 }
