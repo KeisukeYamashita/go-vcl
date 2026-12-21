@@ -19,7 +19,7 @@ func TestDecode(t *testing.T) {
 	prog := &ast.Program{}
 
 	testCases := map[string]struct {
-		input       interface{}
+		input       any
 		program     *ast.Program
 		shouldError bool
 	}{
@@ -52,8 +52,8 @@ func TestDecodeProgramToStruct_Attribute(t *testing.T) {
 
 	testCases := []struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		{`x = 1`, &Root{}, &Root{X: 1}},
 		{`api = "localhost"`, &Root{}, &Root{API: "localhost"}},
@@ -107,14 +107,14 @@ func TestDecodeProgramToStruct_Block(t *testing.T) {
 
 	testCases := map[string]struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		"with single block": {
 			`acl local {
 	"local";
 	"localhost";
-}`, &Root{}, &Root{Subs: []*Sub{}, ACLs: []*ACL{&ACL{Type: "local", Endpoints: []string{"local", "localhost"}}}},
+}`, &Root{}, &Root{Subs: []*Sub{}, ACLs: []*ACL{{Type: "local", Endpoints: []string{"local", "localhost"}}}},
 		},
 		"with two same block": {
 			`acl local {
@@ -125,7 +125,7 @@ func TestDecodeProgramToStruct_Block(t *testing.T) {
 acl remote {
 	"remote";
 }
-`, &Root{}, &Root{Subs: []*Sub{}, ACLs: []*ACL{&ACL{Type: "local", Endpoints: []string{"local", "localhost"}}, &ACL{Type: "remote", Endpoints: []string{"remote"}}}},
+`, &Root{}, &Root{Subs: []*Sub{}, ACLs: []*ACL{{Type: "local", Endpoints: []string{"local", "localhost"}}, {Type: "remote", Endpoints: []string{"remote"}}}},
 		},
 		"with two mixed block type": {
 			`acl local {
@@ -137,21 +137,21 @@ sub pipe_something {
 	"inside_sub";
 	"34.100.0.0"/23;
 }
-`, &Root{}, &Root{ACLs: []*ACL{&ACL{Type: "local", Endpoints: []string{"local", "localhost"}}}, Subs: []*Sub{&Sub{Type: "pipe_something", Endpoints: []string{"inside_sub", "\"34.100.0.0\"/23"}}}},
+`, &Root{}, &Root{ACLs: []*ACL{{Type: "local", Endpoints: []string{"local", "localhost"}}}, Subs: []*Sub{{Type: "pipe_something", Endpoints: []string{"inside_sub", "\"34.100.0.0\"/23"}}}},
 		},
 		"with sub block": {
 			`sub pipe_something {
 	.host = "host";
 	.ip = "ip";
 }
-`, &RootSub{}, &RootSub{Subs: []*SubObj{&SubObj{Type: "pipe_something", Host: "host", IP: "ip"}}},
+`, &RootSub{}, &RootSub{Subs: []*SubObj{{Type: "pipe_something", Host: "host", IP: "ip"}}},
 		},
 		"with multi label": {
 			`sub pipe_something pipe_keke {
 	.host = "host";
 	.ip = "ip";
 }
-`, &RootSub{}, &RootSub{Subs: []*SubObj{&SubObj{Type: "pipe_something", Name: "pipe_keke", Host: "host", IP: "ip"}}},
+`, &RootSub{}, &RootSub{Subs: []*SubObj{{Type: "pipe_something", Name: "pipe_keke", Host: "host", IP: "ip"}}},
 		},
 	}
 
@@ -195,21 +195,21 @@ func TestDecodeProgramToStruct_DirectorBlock(t *testing.T) {
 
 	testCases := map[string]struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		"with single director block": {
 			`director my_dir random {
 				.quorum = 50%;
 				.retries = 3;
-			}`, &Root{}, &Root{Directors: []*Director{&Director{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{}}}},
+			}`, &Root{}, &Root{Directors: []*Director{{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{}}}},
 		},
 		"with deep director block": {
 			`director my_dir random {
 				.quorum = 50%;
 				.retries = 3;
 				{ .backend = K_backend1; .weight = 1; }
-			}`, &Root{}, &Root{Directors: []*Director{&Director{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{&Backend{Backend: "K_backend1", Weight: 1}}}}},
+			}`, &Root{}, &Root{Directors: []*Director{{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{{Backend: "K_backend1", Weight: 1}}}}},
 		},
 		"with multiple deep director block": {
 			`director my_dir random {
@@ -217,7 +217,7 @@ func TestDecodeProgramToStruct_DirectorBlock(t *testing.T) {
 				.retries = 3;
 				{ .backend = K_backend1; .weight = 1; }
 				{ .backend = E_backend1; .weight = 3; }
-			}`, &Root{}, &Root{Directors: []*Director{&Director{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{&Backend{Backend: "K_backend1", Weight: 1}, &Backend{Backend: "E_backend1", Weight: 3}}}}},
+			}`, &Root{}, &Root{Directors: []*Director{{Type: "my_dir", Name: "random", Quorum: "50%", Retries: 3, Backends: []*Backend{{Backend: "K_backend1", Weight: 1}, {Backend: "E_backend1", Weight: 3}}}}},
 		},
 	}
 
@@ -253,13 +253,13 @@ func TestDecodeProgramToStruct_TableBlock(t *testing.T) {
 
 	testCases := map[string]struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		"with single table block": {
 			`table my_id {
 	"username": "keke"
-}`, &Root{}, &Root{[]*Table{&Table{Type: "my_id", Username: "keke"}}},
+}`, &Root{}, &Root{[]*Table{{Type: "my_id", Username: "keke"}}},
 		},
 		"with multiple table block": {
 			`table my_id {
@@ -268,7 +268,7 @@ func TestDecodeProgramToStruct_TableBlock(t *testing.T) {
 
 table my_keke {
 	"username": "kekekun",
-}`, &Root{}, &Root{[]*Table{&Table{Type: "my_id", Username: "keke"}, &Table{Type: "my_keke", Username: "kekekun"}}},
+}`, &Root{}, &Root{[]*Table{{Type: "my_id", Username: "keke"}, {Type: "my_keke", Username: "kekekun"}}},
 		},
 	}
 
@@ -309,8 +309,8 @@ func TestDecodeProgramToStruct_NestedBlock(t *testing.T) {
 
 	testCases := map[string]struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		"with nested simple block": {
 			`backend remote {
@@ -318,7 +318,7 @@ func TestDecodeProgramToStruct_NestedBlock(t *testing.T) {
 	.probe = {
 		x = 10;
 	};
-}`, &Root{}, &Root{Backends: []*Backend{&Backend{Type: "remote", IP: "localhost", Probe: &Probe{X: 10}}}},
+}`, &Root{}, &Root{Backends: []*Backend{{Type: "remote", IP: "localhost", Probe: &Probe{X: 10}}}},
 		},
 	}
 
@@ -355,8 +355,8 @@ func TestDecodeProgramToStruct_Comments(t *testing.T) {
 
 	testCases := map[string]struct {
 		input    string
-		val      interface{}
-		expected interface{}
+		val      any
+		expected any
 	}{
 		"with root comment by hash": {
 			`# keke`, &Root{}, &Root{Comments: []string{"keke"}, ACLs: []*ACL{}},
@@ -367,7 +367,7 @@ func TestDecodeProgramToStruct_Comments(t *testing.T) {
 		"with root by double slash with block": {
 			`// keke
 acl "tag" {}		
-`, &Root{}, &Root{Comments: []string{"keke"}, ACLs: []*ACL{&ACL{Type: "tag", Comments: []string{}}}},
+`, &Root{}, &Root{Comments: []string{"keke"}, ACLs: []*ACL{{Type: "tag", Comments: []string{}}}},
 		},
 		"with nested block": {
 			`// keke
@@ -375,7 +375,7 @@ acl "tag" {
 	// internal-keke
 	"localhost";
 }		
-`, &Root{}, &Root{Comments: []string{"keke"}, ACLs: []*ACL{&ACL{Type: "tag", Comments: []string{"internal-keke"}}}},
+`, &Root{}, &Root{Comments: []string{"keke"}, ACLs: []*ACL{{Type: "tag", Comments: []string{"internal-keke"}}}},
 		},
 	}
 
@@ -402,13 +402,13 @@ acl "tag" {
 func TestDecodeProgramToMap(t *testing.T) {
 	testCases := map[string]struct {
 		input    string
-		val      map[string]interface{}
-		expected map[string]interface{}
+		val      map[string]any
+		expected map[string]any
 	}{
-		"with single attr": {`x = hello`, map[string]interface{}{}, map[string]interface{}{"x": "hello"}},
+		"with single attr": {`x = hello`, map[string]any{}, map[string]any{"x": "hello"}},
 		"with multiple attr": {`x = hello;
-y = bye`, map[string]interface{}{}, map[string]interface{}{"x": "hello", "y": "bye"}},
-		"with single block": {`acl hello {x = "test"}`, map[string]interface{}{}, map[string]interface{}{"acl": map[string]interface{}{"hello": map[string]interface{}{"x": "test"}}}},
+y = bye`, map[string]any{}, map[string]any{"x": "hello", "y": "bye"}},
+		"with single block": {`acl hello {x = "test"}`, map[string]any{}, map[string]any{"acl": map[string]any{"hello": map[string]any{"x": "test"}}}},
 		"with multiple block": {`acl hello {
 	x = "test";
 }
@@ -416,14 +416,14 @@ y = bye`, map[string]interface{}{}, map[string]interface{}{"x": "hello", "y": "b
 acl bye {
 	y = "keke";
 }
-`, map[string]interface{}{}, map[string]interface{}{"acl": map[string]interface{}{"hello": map[string]interface{}{"x": "test"}, "bye": map[string]interface{}{"y": "keke"}}}},
+`, map[string]any{}, map[string]any{"acl": map[string]any{"hello": map[string]any{"x": "test"}, "bye": map[string]any{"y": "keke"}}}},
 		"with flat block": {`acl hello {
 	"localhost";
 	"local";
-}`, map[string]interface{}{}, map[string]interface{}{"acl": map[string]interface{}{"hello": []interface{}{"localhost", "local"}}}},
+}`, map[string]any{}, map[string]any{"acl": map[string]any{"hello": []any{"localhost", "local"}}}},
 		"with dot attribute block": {`backend default {
 	.port = "8080";
-}`, map[string]interface{}{}, map[string]interface{}{"backend": map[string]interface{}{"default": map[string]interface{}{"port": "8080"}}}}}
+}`, map[string]any{}, map[string]any{"backend": map[string]any{"default": map[string]any{"port": "8080"}}}}}
 
 	for n, tc := range testCases {
 		t.Run(n, func(t *testing.T) {
@@ -465,7 +465,7 @@ func TestImpliedBodySchema(t *testing.T) {
 	}
 
 	testCases := []struct {
-		input interface{}
+		input any
 	}{
 		{input},
 	}
@@ -489,11 +489,11 @@ func TestImpliedBodySchema(t *testing.T) {
 
 func TestGetFieldTags(t *testing.T) {
 	type testStruct struct {
-		Type     string      `vcl:"type,label"`
-		Name     string      `vcl:"name"` // implied attribute
-		Resource interface{} `vcl:"resource,block"`
-		Flats    interface{} `vcl:",flat"`
-		Comments interface{} `vcl:",comment"`
+		Type     string `vcl:"type,label"`
+		Name     string `vcl:"name"` // implied attribute
+		Resource any    `vcl:"resource,block"`
+		Flats    any    `vcl:",flat"`
+		Comments any    `vcl:",comment"`
 	}
 
 	input := &testStruct{

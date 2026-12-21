@@ -7,7 +7,7 @@ import (
 )
 
 // Decode ...
-func Decode(bs []byte, val interface{}) []error {
+func Decode(bs []byte, val any) []error {
 	p := getParser(bs)
 	prog := p.ParseProgram()
 	return decoder.Decode(prog, val)

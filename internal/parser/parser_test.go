@@ -13,7 +13,7 @@ func TestAssignStatement(t *testing.T) {
 		input               string
 		expectedIdentifiers []struct {
 			expectedIdentifier string
-			expectedValue      interface{}
+			expectedValue      any
 		}
 	}{
 		{
@@ -23,7 +23,7 @@ keke = true;
 			`,
 			[]struct {
 				expectedIdentifier string
-				expectedValue      interface{}
+				expectedValue      any
 			}{
 				{"x", 10},
 				{"y", "kekesan"},
@@ -699,7 +699,7 @@ func testIdentifier(t *testing.T, expr ast.Expression, value string) bool {
 	return true
 }
 
-func testLiteralExpression(t *testing.T, expr ast.Expression, expected interface{}) bool {
+func testLiteralExpression(t *testing.T, expr ast.Expression, expected any) bool {
 	switch v := expected.(type) {
 	case int:
 		return testIntegerLiter(expr, int64(v))
@@ -712,7 +712,7 @@ func testLiteralExpression(t *testing.T, expr ast.Expression, expected interface
 	return false
 }
 
-func testInfixExpression(t *testing.T, expr ast.Expression, left interface{}, operator string, right interface{}) bool {
+func testInfixExpression(t *testing.T, expr ast.Expression, left any, operator string, right any) bool {
 	opExp, ok := expr.(*ast.InfixExpression)
 	if !ok {
 		t.Errorf("expr is not ast.InfixExpression, got:%T", expr)

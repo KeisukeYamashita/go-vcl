@@ -17,15 +17,15 @@ func TestDecode(t *testing.T) {
 
 	testCases := []struct {
 		input       []byte
-		val         interface{}
-		expectedVal interface{}
+		val         any
+		expectedVal any
 	}{
 		{
 			[]byte(`acl local {
 	"localhost"			
 }`),
 			&Root{},
-			&Root{ACLs: []*ACL{&ACL{Type: "local", Endpoints: []string{"localhost"}}}},
+			&Root{ACLs: []*ACL{{Type: "local", Endpoints: []string{"localhost"}}}},
 		},
 	}
 
