@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
-	"io/ioutil"
 	"log"
+	"os"
 
 	"github.com/KeisukeYamashita/go-vcl/vcl"
 )
@@ -20,7 +20,7 @@ type ACL struct {
 }
 
 func main() {
-	dat, err := ioutil.ReadFile("./example/vcl.vcl")
+	dat, err := os.ReadFile("./example/vcl.vcl")
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -12,12 +12,12 @@ import (
 	"github.com/KeisukeYamashita/go-vcl/internal/traversal"
 )
 
-var attrType = reflect.TypeOf((*schema.Attribute)(nil))
+var attrType = reflect.TypeFor[*schema.Attribute]()
 
 // Decode is a function for mapping the program of parser output to your custom struct.
-func Decode(program *ast.Program, val interface{}) []error {
+func Decode(program *ast.Program, val any) []error {
 	rv := reflect.ValueOf(val)
-	if rv.Kind() != reflect.Ptr {
+	if rv.Kind() != reflect.Pointer {
 		return []error{fmt.Errorf("target value must be a pointer, not: %s", rv.Type().String())}
 	}
 
@@ -86,7 +86,7 @@ func decodeBlocks(blocks schema.Blocks, tags *fieldTags, val reflect.Value) []er
 			ty = ty.Elem()
 		}
 
-		if ty.Kind() == reflect.Ptr {
+		if ty.Kind() == reflect.Pointer {
 			isPtr = true
 			ty = ty.Elem()
 		}
@@ -107,7 +107,7 @@ func decodeBlocks(blocks schema.Blocks, tags *fieldTags, val reflect.Value) []er
 		case isSlice:
 			elemType := ty
 			if isPtr {
-				elemType = reflect.PtrTo(ty)
+				elemType = reflect.PointerTo(ty)
 			}
 
 			sli := reflect.MakeSlice(reflect.SliceOf(elemType), len(blocks), len(blocks))
@@ -166,7 +166,7 @@ func decodeFlats(flats schema.Flats, tags *fieldTags, val reflect.Value) {
 			ty = ty.Elem()
 		}
 
-		if ty.Kind() == reflect.Ptr {
+		if ty.Kind() == reflect.Pointer {
 			isPtr = true
 			ty = ty.Elem()
 		}
@@ -175,7 +175,7 @@ func decodeFlats(flats schema.Flats, tags *fieldTags, val reflect.Value) {
 		case isSlice:
 			elemType := ty
 			if isPtr {
-				elemType = reflect.PtrTo(ty)
+				elemType = reflect.PointerTo(ty)
 			}
 
 			sli := reflect.MakeSlice(reflect.SliceOf(elemType), len(flats), len(flats))
@@ -256,7 +256,7 @@ func decodeProgramToMap(program *ast.Program, val reflect.Value) []error {
 						v = tmpMap
 					}
 				} else {
-					v = reflect.MakeSlice(reflect.TypeOf([]interface{}{}), len(content.Flats), len(content.Flats))
+					v = reflect.MakeSlice(reflect.TypeFor[[]any](), len(content.Flats), len(content.Flats))
 					for i, flat := range content.Flats {
 						v.Index(i).Set(reflect.ValueOf(flat))
 					}
@@ -320,9 +320,9 @@ func decodeBlockToMap(block *schema.Block, val reflect.Value) {
 // imipliedBodySchema will retrieves the root body schema from the given val.
 // For Varnish & Fastly usecases, there will be only blocks in the root. But as a configuration language,
 // the root schema can contain attribute as HCL. Therefore, I left the attributes slice for that.
-func impliedBodySchema(val interface{}) *schema.File {
+func impliedBodySchema(val any) *schema.File {
 	ty := reflect.TypeOf(val)
-	if ty.Kind() == reflect.Ptr {
+	if ty.Kind() == reflect.Pointer {
 		ty = ty.Elem()
 	}
 
@@ -346,7 +346,7 @@ func impliedBodySchema(val interface{}) *schema.File {
 		var required bool
 
 		switch {
-		case field.Type.Kind() != reflect.Ptr:
+		case field.Type.Kind() != reflect.Pointer:
 			required = true
 		}
 
@@ -366,7 +366,7 @@ func impliedBodySchema(val interface{}) *schema.File {
 		idx := tags.Blocks[n]
 		field := ty.Field(idx)
 		fty := field.Type
-		if fty.Kind() == reflect.Ptr {
+		if fty.Kind() == reflect.Pointer {
 			fty = fty.Elem()
 		}
 
@@ -434,18 +434,18 @@ func getFieldTags(ty reflect.Type) *fieldTags {
 	}
 
 	ct := ty.NumField()
-	for i := 0; i < ct; i++ {
+	for i := range ct {
 		field := ty.Field(i)
 		tag := field.Tag.Get("vcl")
 		if tag == "" {
 			continue
 		}
 
-		comma := strings.Index(tag, ",")
+		before, after, ok := strings.Cut(tag, ",")
 		var name, kind string
-		if comma != -1 {
-			name = tag[:comma]
-			kind = tag[comma+1:]
+		if ok {
+			name = before
+			kind = after
 		} else {
 			name = tag
 			kind = "attr"
@@ -479,7 +479,7 @@ func getFieldTags(ty reflect.Type) *fieldTags {
 	return ret
 }
 
-func removeAttrDot(v interface{}) interface{} {
+func removeAttrDot(v any) any {
 	str, ok := v.(string)
 	if !ok {
 		return v

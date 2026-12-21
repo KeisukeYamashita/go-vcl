@@ -20,14 +20,14 @@ func BodyContent(body schema.Body) *schema.BodyContent {
 func convertBody(stmts []ast.Statement) *schema.BodyContent {
 	attrs := make(map[string]*schema.Attribute)
 	var blocks schema.Blocks
-	flats := []interface{}{}
+	flats := []any{}
 	comments := []string{}
 
 	for _, stmt := range stmts {
 		switch v := stmt.(type) {
 		case *ast.AssignStatement:
 			var isBlock bool
-			var value interface{}
+			var value any
 			switch lit := v.Value.(type) {
 			case *ast.StringLiteral:
 				value = lit.Value
@@ -53,14 +53,14 @@ func convertBody(stmts []ast.Statement) *schema.BodyContent {
 				panic("cannot pass invalid argument which is no a literal")
 			}
 
-			if isBlock == false {
+			if !isBlock {
 				attrs[v.Name.Value] = &schema.Attribute{
 					Name:  v.Name.Value,
 					Value: value,
 				}
 			}
 		case *ast.AssignFieldStatement:
-			var value interface{}
+			var value any
 			switch lit := v.Value.(type) {
 			case *ast.StringLiteral:
 				value = lit.Value

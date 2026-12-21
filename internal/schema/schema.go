@@ -6,7 +6,7 @@ type File struct {
 }
 
 // Body contains multiple attributes and blocks
-type Body interface{}
+type Body any
 
 // Attributes are like field of objects
 type Attributes map[string]*Attribute
@@ -15,7 +15,7 @@ type Attributes map[string]*Attribute
 type Blocks []*Block
 
 // Flats are attributes that are not key-value
-type Flats []interface{}
+type Flats []any
 
 // Comments are comment lines
 type Comments []string
@@ -36,7 +36,7 @@ type BodySchema struct {
 // Attribute are field of the object
 type Attribute struct {
 	Name  string
-	Value interface{}
+	Value any
 }
 
 // BodyContent is a content from body
